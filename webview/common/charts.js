@@ -38,6 +38,8 @@ export class ChartStack {
    *   onTap(t)     動かさずに離した(アーティファクト)
    *   onOpenY(chart) 縦の操作パネルを開く(スマホの「↕ 縦」・縦軸のタップ)
    *   layout       { padTop, xAxisSize } [px]。グラフの上の余白(見出しとの間)と横軸の帯の高さ。無ければ uPlot の既定(ページごとに詰めるとき。createViewer の chartLayout)
+   *   headless     true ならグラフ(uPlot)を作らず描かない。spec(specs)と縦の状態(y / zoomY / panY / toggleAuto / resetY / fitY / yModified / yLabel)・
+   *                アーティファクト・途切れだけを持つ(ページが自分で描くとき。createViewer の drawCharts: false。高機能版の帯チャート)
    */
   constructor(root, view, opts) {
     this.root = root; this.view = view; this.opts = opts;
@@ -86,6 +88,7 @@ export class ChartStack {
   build(specs) {
     for (const c of this.charts) c.u.destroy();
     this.charts = []; this.root.textContent = ""; this.specs = specs;
+    if (this.opts.headless) return;
     for (const spec of specs) {
       const H = (spec.height ?? [170, 180])[this.opts.compact ? 1 : 0];
       const c = { spec };
@@ -205,6 +208,7 @@ export class ChartStack {
 
   // ---------------------------------------------------------------- 描く(毎コマ)
   render() {
+    if (this.opts.headless) return;
     const r = this.view.right, l = r - this.view.win;
     for (const c of this.charts) {
       const s = c.spec;
@@ -214,7 +218,7 @@ export class ChartStack {
       if (this.collapsed.has(s.key)) continue;
       const data = s.data(l, r) ?? [[], ...s.series.map(() => [])];
       const y = this.y(s);
-      if (y.auto) this._autoFit(s, data);
+      if (y.auto) this.fitY(s, data);
       c.u.batch(() => {
         c.u.setData(data, false);
         c.u.setScale("x", { min: l, max: r });
@@ -226,7 +230,8 @@ export class ChartStack {
       });
     }
   }
-  _autoFit(spec, data) {
+  /** 縦を data(spec.data の返り値)の値の範囲に合わせる(Auto のとき毎コマ。自分で描くページも使う) */
+  fitY(spec, data) {
     let lo = Infinity, hi = -Infinity;
     for (let j = 1; j < data.length; j++) {
       if ((spec.series[j - 1]?.scale ?? "y") !== "y") continue;           // 追加のスケールの系列は縦の自動に入れない

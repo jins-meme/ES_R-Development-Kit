@@ -1,9 +1,12 @@
 // ページの骨組み(標準版・高機能版で共通): 操作バー・グラフの束・下から出るパネル・トースト・ブリッジ。
 //
 //   createViewer(root, { specs(ctx) → spec[], onStart?(ctx), onRows?(ctx, rows), onReplayLoaded?(ctx),
-//                        onGap?(ctx), onStop?(ctx), status?(ctx) → 文字列 })
+//                        onGap?(ctx), onStop?(ctx), status?(ctx) → 文字列, chartLayout?, drawCharts? })
+//     → { ctx, view, charts, showToast, showMessage, bar, resetButton, chartsEl }
 //     specs はモード(列)が決まるたびに呼ばれ、表示するグラフを返す。ctx = { store, cond, t0 }。
 //     status はステータス欄の右に足す 1 行(毎コマ呼ぶ。高機能版の検出器の進み具合など)。
+//     drawCharts: false なら、グラフの束(charts.js)は uPlot を作らず描かず、spec と縦の状態だけを持つ(ページが自分で描く。
+//     高機能版の帯チャート)。そのとき .charts の要素は隠す。bar(操作バー)・resetButton(Reset view)・chartsEl はページがボタンを足す・横に描くとき用。
 //
 // 入力は 2 通り:
 //   ライブ … アプリが jmasHost.start → push を呼ぶ(BLE はアプリ側)。直近 30 分を持つ。
@@ -77,8 +80,10 @@ export function createViewer(root, hooks) {
   // ---------------------------------------------------------------- 状態
   const ctx = { store: null, cond: null, t0: null, mode: "idle", replay: null };
   let hostStatus = "";
+  const headless = hooks.drawCharts === false;
+  chartsEl.hidden = headless;
   const charts = new ChartStack(chartsEl, view, {
-    compact,
+    compact, headless,
     fmtTime: (t, span) => fmtTime(t, span),
     t0: () => ctx.t0 ?? 0,
     onTap: (t) => openArtifactSheet(t),
@@ -316,5 +321,5 @@ export function createViewer(root, hooks) {
     post("ready", { bridgeApi: BRIDGE_API, name: m.name ?? "unknown", version: m.version ?? "0" });
   });
 
-  return { ctx, view, charts, showToast, showMessage };
+  return { ctx, view, charts, showToast, showMessage, bar, resetButton: resetAll, chartsEl };
 }
