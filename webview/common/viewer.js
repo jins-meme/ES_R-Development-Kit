@@ -251,8 +251,29 @@ export function createViewer(root, hooks) {
   }
 
   // ---------------------------------------------------------------- 毎コマ
+  // グラフ(uPlot)を描き直すのは、絵が変わりうるときだけ: 表示の範囲(半ピクセル単位)・受けた行・縦の拡大・アーティファクト・途切れ・
+  // 畳んだグラフ・ページのステータス(検出器の進み)が変わった(renderKey)、操作があった・大きさが変わった・組み直した(dirty)、
+  // または REDRAW_MS たった(取りこぼしの保険)。前は毎コマ描き直していて、計測を止めた後・止めて見ているときも同じ絵を描き続けた
+  // (Windows で計測前 4〜5% → 計測中も停止後も 15%。2026-12-08)。操作バー・ステータスの文字も、変わったときだけ書く
+  // (同じ値でも書くと毎コマ レイアウトのやり直しになる)
+  const REDRAW_MS = 1000;
   let lastFrame = 0, lastT = performance.now();
+  let dirty = true, lastKey = "", lastRender = -Infinity, lastCharts = null, chartsW = 0;
   const minFrameMs = compact ? 1000 / 30 - 2 : 0;
+  const invalidate = () => { dirty = true; };
+  // 操作のたびに描く(時間・縦の拡大は renderKey にも入るが、ここで拾えば取りこぼさない)。ポインタが動くだけでは描かない(カーソルは uPlot が描く)
+  for (const t of ["pointerdown", "pointerup", "pointercancel", "wheel", "keydown", "click", "change", "input", "touchstart", "touchend", "touchcancel"]) {
+    document.addEventListener(t, invalidate, { capture: true, passive: true });
+  }
+  new ResizeObserver((es) => { chartsW = es[0]?.contentRect.width ?? 0; dirty = true; }).observe(chartsEl);
+  const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+  const setHidden = (e, h) => { if (e.hidden !== h) e.hidden = h; };
+  function renderKey(extra) {
+    const s = ctx.store, q = (2 * Math.max(1, chartsW)) / Math.max(1e-6, view.win);
+    let k = `${Math.round(view.right * q)}|${view.win}|${s.n}|${s.first}|${charts.artifacts.length}|${charts.gaps.length}|${charts.collapsed.size}|${extra}`;
+    for (const sp of charts.specs) { const y = charts.y(sp); k += `|${y.min},${y.max},${y.auto}`; }
+    return k;
+  }
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = (now - lastT) / 1000; lastT = now;
@@ -264,37 +285,50 @@ export function createViewer(root, hooks) {
     }
     if (now - lastFrame < minFrameMs) return;
     lastFrame = now;
-    if (ctx.store) charts.render();
+    const s = ctx.store, extra = s ? hooks.status?.(ctx) : undefined;
+    if (s && !headless) {
+      if (charts.charts !== lastCharts) { lastCharts = charts.charts; dirty = true; }   // 組み直した(テーマ・計測の始まり)
+      const key = renderKey(extra);
+      if (dirty || key !== lastKey || now - lastRender >= REDRAW_MS) {
+        dirty = false; lastRender = now;
+        charts.render();
+        lastKey = renderKey(extra);          // Auto の縦は render の中で決まるので、描いた後の値で覚える
+      }
+    }
     // 操作バー
     const wNow = WINS.find((x) => Math.abs(x - view.win) < 0.01), wText = `${view.win.toFixed(view.win < 10 ? 1 : 0)} s`;
     if (compact) {
       if (document.activeElement !== winSel) {
-        winOther.hidden = wNow != null;
-        if (wNow == null) winOther.textContent = wText;
+        setHidden(winOther, wNow != null);
+        if (wNow == null) setText(winOther, wText);
         const v = wNow != null ? String(wNow) : "other";
         if (winSel.value !== v) winSel.value = v;
       }
     } else {
-      for (const b of winBtns.children) b.setAttribute("aria-pressed", String(Math.abs(parseFloat(b.textContent) - view.win) < 0.01));
-      winReadout.textContent = wNow != null ? "" : wText;
+      for (const b of winBtns.children) {
+        const p = String(Math.abs(parseFloat(b.textContent) - view.win) < 0.01);
+        if (b.getAttribute("aria-pressed") !== p) b.setAttribute("aria-pressed", p);
+      }
+      setText(winReadout, wNow != null ? "" : wText);
     }
     const isReplay = ctx.mode === "replay" && !!rp;
-    play.hidden = speed.hidden = scrub.hidden = !isReplay;
-    live.hidden = isReplay || ctx.mode !== "live";
+    for (const e of [play, speed, scrub]) setHidden(e, !isReplay);
+    setHidden(live, isReplay || ctx.mode !== "live");
     if (isReplay) {
-      play.textContent = rp.playing ? "⏸" : "▶";
-      if (document.activeElement !== speed) speed.value = String(rp.speed);
-      if (document.activeElement !== range) range.value = String(rp.dur ? Math.round(rp.head / rp.dur * 1000) : 0);
-      pos.textContent = `${fmtTime(rp.head, 60)} / ${fmtTime(rp.dur, 60)}`;
+      setText(play, rp.playing ? "⏸" : "▶");
+      const sv = String(rp.speed), rv = String(rp.dur ? Math.round(rp.head / rp.dur * 1000) : 0);
+      if (document.activeElement !== speed && speed.value !== sv) speed.value = sv;
+      if (document.activeElement !== range && range.value !== rv) range.value = rv;
+      setText(pos, `${fmtTime(rp.head, 60)} / ${fmtTime(rp.dur, 60)}`);
     }
-    live.className = "live " + (view.live ? "on" : "off");
-    live.textContent = view.live ? "LIVE" : "Back to LIVE";
-    resetAll.hidden = !(view.modified || charts.anyModified);
-    const s = ctx.store;
-    statusR.textContent = s ? [modeLabel(ctx.cond), hooks.status?.(ctx), hostStatus].filter(Boolean).join(" · ") : "";
+    const lc = "live " + (view.live ? "on" : "off");
+    if (live.className !== lc) live.className = lc;
+    setText(live, view.live ? "LIVE" : "Back to LIVE");
+    setHidden(resetAll, !(view.modified || charts.anyModified));
+    setText(statusR, s ? [modeLabel(ctx.cond), extra, hostStatus].filter(Boolean).join(" · ") : "");
     if (sheetFor?.kind === "y") {
       const sub = sheet.querySelector("#ySheetSub"), sp = sheetFor.spec, y = charts.y(sp);
-      if (sub) sub.textContent = `${y.min.toFixed(sp.dp)} to ${y.max.toFixed(sp.dp)} ${sp.unit} (${charts.yModified(sp) ? charts.yLabel(sp) : "default"})`;
+      if (sub) setText(sub, `${y.min.toFixed(sp.dp)} to ${y.max.toFixed(sp.dp)} ${sp.unit} (${charts.yModified(sp) ? charts.yLabel(sp) : "default"})`);
     }
   }
   requestAnimationFrame(frame);
