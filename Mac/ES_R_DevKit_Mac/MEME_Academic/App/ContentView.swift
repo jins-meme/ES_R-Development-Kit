@@ -245,16 +245,21 @@ private struct BatteryGlyph: View {
                     }
                 }
                 .padding(2)
-                if level == 0 {
-                    // 稲妻は枠の上下に少しはみ出させて大きく見せ、枠と重なる所は背景の色の縁で切る
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 15, weight: .black))
-                        .foregroundStyle(Color(nsColor: .windowBackgroundColor))
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 12, weight: .bold))
-                }
             }
             .frame(width: 23, height: 11)
+            // 稲妻は枠の上下に少しはみ出させて大きく見せ、枠と重なる所は背景の色の縁で切る。
+            // overlay にするのは、上の ZStack に入れると稲妻の大きさで枠が広がり、ほぼ正方形になってチップの枠からはみ出すため
+            .overlay {
+                if level == 0 {
+                    ZStack {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 15, weight: .black))
+                            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                }
+            }
             Rectangle()
                 .frame(width: 2, height: 5)
         }
