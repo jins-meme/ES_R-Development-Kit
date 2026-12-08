@@ -14,7 +14,7 @@ namespace MEME_Academic_Sample;
 /// Windows を動かすときなど)から、グラフ画面が動いていることを確かめる。結果(result.json)とスナップショット(PNG)を
 /// 渡したフォルダに書いて、アプリを閉じる。
 ///
-///     JINS_MEME_DataLogger.exe --autotest &lt;dir&gt; [--suite live|replay|zip|engines|settings|webcrash|reconnect|lowbattery] [--csv &lt;golden の CSV&gt;] [--zip &lt;zip&gt;]
+///     JINS_MEME_DataLogger.exe --autotest &lt;dir&gt; [--suite live|replay|zip|engines|settings|webcrash|reconnect|lowbattery|battery] [--csv &lt;golden の CSV&gt;] [--zip &lt;zip&gt;]
 ///                              [--mode full|standard] [--seconds 20] [--badzips &lt;dir&gt;] [--probe &lt;JS の式 | @ファイル&gt;] [--probe-live &lt;同&gt;]
 ///                              [--expect &lt;瞬目,EMR,EML[,歩のイベント]&gt;] [--real [--device &lt;アドレスか名前の末尾&gt;]]
 ///                              [--socket &lt;ポート&gt; [--socket-stall]] [--outputs]
@@ -44,6 +44,9 @@ namespace MEME_Academic_Sample;
 /// - lowbattery: 電池切れの SLEEP の知らせ(動作モード通知 0x83 の mode = 0x10)を MEMELib の受信の処理に流し、モードが書き換わらないこと・
 ///   その後の切断で状態の表示が「Disconnected (Battery empty: …)」になり CSV が締められること、知らせの無い切断と知らせから 30 秒を
 ///   過ぎた切断はその表示にならないことを見る(Mac 版の lowbattery と同じ)。--real なら実機で、無ければ --csv の行を流す。
+/// - battery: 電池残量の表示(Start Measurement の右)を見る。繋いだだけでは "?"、計測中は最初のパケットの残量をすぐ出し、あとは 500 パケットごとに
+///   一番多かった残量(5 → 0。0 は充電中)、境目の揺れ(3,3,2,…)は多い方に落ち着く、切断で "?" に戻り繋ぎ直すとまたすぐ出る、再生中は出さないこと。
+///   残量だけを変えたサンプルを受信の口へ流す(BLE にも --csv にも頼らない)。形ごとに battery-*.png を撮る。
 /// --outputs は live で(--zip で高機能版を読み込んだとき)、計測の前に高機能版の設定の Notify(立ち座り)・CSV(高さ・速度)をオンにして
 /// 読み込み直し、判定器の表の CSV(データ CSV と同じベース名 + _hve・同じ圧縮)ができたこと・ページが送った行と通知の数をアプリが受けたこと・
 /// NUM がデータ CSV の行と DATE ごと一致すること・受け口の検査規則(数式風・カンマ・真偽値・列数・名前)・保存ダイアログで移したときに表も移ること、
@@ -201,6 +204,9 @@ public partial class MainForm
                     break;
                 case "lowbattery":
                     await RunLowBatterySuite(args, dir, result);
+                    break;
+                case "battery":
+                    await RunBatterySuite(dir, result);
                     break;
                 default:
                     await RunLiveSuite(args, dir, result);
@@ -361,9 +367,10 @@ public partial class MainForm
 
     /// <summary>
     /// 実機の代わりに CSV の行 [from, from + count) を受信の口(HandleSample)へ実時間で流す(0.01 秒ごと。遅れたら追いつくまでまとめて)。
-    /// 端末カウンタ(Cnt)は行の番号から作るので、続けて呼べば続きの番号になる。
+    /// 端末カウンタ(Cnt)は行の番号から作るので、続けて呼べば続きの番号になる。battery は k 番目(この呼び出しの中の 0 から)の
+    /// パケットの電池残量(0〜5。省略で 0)。
     /// </summary>
-    private Task Feed(List<string[]> rows, int from, int count, bool standard) => Task.Run(async () =>
+    private Task Feed(List<string[]> rows, int from, int count, bool standard, Func<int, int>? battery = null) => Task.Run(async () =>
     {
         var t0 = Stopwatch.StartNew();
         for (var k = 0; k < count && from + k < rows.Count; k++)
@@ -374,7 +381,7 @@ public partial class MainForm
                 await Task.Delay(TimeSpan.FromMilliseconds(wait));
             }
 
-            HandleSample(ToSample(rows[from + k], from + k, standard));
+            HandleSample(ToSample(rows[from + k], from + k, standard, battery?.Invoke(k) ?? 0));
         }
     });
 
@@ -778,7 +785,7 @@ public partial class MainForm
     }
 
     /// <summary>CSV の 1 行(ARTIFACT,NUM,DATE,ACC×3,GYRO×3,EOG_L,EOG_R,EOG_H,EOG_V)を受信したサンプルの形に</summary>
-    private static AcademicData ToSample(string[] r, int k, bool standard)
+    private static AcademicData ToSample(string[] r, int k, bool standard, int battery)
     {
         short V(int col) => short.Parse(r[col], System.Globalization.CultureInfo.InvariantCulture);
         if (standard)
@@ -786,7 +793,7 @@ public partial class MainForm
             // 同じ値を Standard の形(1 パケットに EOG 2 サンプル)に詰め替える。表示の確かめ用
             return new AcademicStandardData
             {
-                Cnt = k % 0x1000, AccX = V(3), AccY = V(4), AccZ = V(5),
+                Cnt = k % 0x1000, BattLv = battery, AccX = V(3), AccY = V(4), AccZ = V(5),
                 EogL1 = V(9), EogR1 = V(10), EogL2 = V(9), EogR2 = V(10),
                 EogH1 = V(11), EogH2 = V(11), EogV1 = V(12), EogV2 = V(12),
             };
@@ -794,7 +801,7 @@ public partial class MainForm
 
         return new AcademicFullData
         {
-            Cnt = k % 0x1000, AccX = V(3), AccY = V(4), AccZ = V(5), GyroX = V(6), GyroY = V(7), GyroZ = V(8),
+            Cnt = k % 0x1000, BattLv = battery, AccX = V(3), AccY = V(4), AccZ = V(5), GyroX = V(6), GyroY = V(7), GyroZ = V(8),
             EogL = V(9), EogR = V(10), EogH = V(11), EogV = V(12),
         };
     }
@@ -1187,6 +1194,150 @@ public partial class MainForm
         {
             throw new CheckFailed(problems);
         }
+    }
+
+    #endregion
+
+    #region battery(電池残量の表示)
+
+    /// <summary>
+    /// 電池残量の表示(左の欄の Start Measurement の右)を見る。端末の代わりに、値が 0 で残量だけを変えたサンプルを
+    /// 受信の口(HandleSample)へ流す(BLE には触らない。--csv も要らない)。確かめること:
+    /// 繋いだだけでは "?"・計測を始めると最初のパケットの残量がすぐ出る・あとは <see cref="BatteryWindow"/> パケットごとに一番多かった残量
+    /// (区切りの途中では変わらない。0 は充電中)・段の境目の揺れ(3,3,2,3,3,2,…)は多い方に落ち着く(同数なら低い方)・切断で "?" に戻り、
+    /// 繋ぎ直すとまた最初のパケットからすぐ出る・再生中は出さない(端末が無い)。形ごとに左の欄を battery-&lt;形&gt;.png に、
+    /// 計測中(残量 3)のウィンドウ全体(グラフ画面も重ねる)を battery-window.png に撮る。
+    /// </summary>
+    private async Task RunBatterySuite(string dir, JsonObject result)
+    {
+        await Wait("page ready", 30, () => web.IsReady);
+        mode = MeasurementMode.Full;
+        quality = MEMEQuality.High;
+        ShowConditions();
+        var problems = new List<string>();
+        var shown = new JsonObject();
+        result["shown"] = shown;
+        result["window"] = BatteryWindow;
+        var rows = Enumerable.Range(0, 6000).Select(_ => Enumerable.Repeat("0", 13).ToArray()).ToList();
+        var next = 0;
+
+        static string Label(int level) => level == 0 ? "charging" : level.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        void Check(string name, string text, bool visible)
+        {
+            shown[name] = batteryChip.Visible ? batteryChip.LevelText : "(hidden)";
+            if (batteryChip.Visible != visible || (visible && batteryChip.LevelText != text))
+            {
+                problems.Add($"{name}: shows {shown[name]} (expected {(visible ? text : "(hidden)")})");
+            }
+
+            using var bmp = new Bitmap(leftPanel.Width, leftPanel.Height);
+            leftPanel.DrawToBitmap(bmp, new Rectangle(0, 0, leftPanel.Width, leftPanel.Height));
+            bmp.Save(Path.Combine(dir, name + ".png"));
+        }
+
+        // count パケットを流して表示が落ち着くのを待つ
+        async Task Send(int count, Func<int, int> battery)
+        {
+            await Feed(rows, next, count, standard: false, battery);
+            next += count;
+            await Sleep(0.3);
+        }
+
+        // 1. 繋いだだけ(まだパケットが来ていない)は "?"
+        phase = Phase.Connected;
+        lb_ConnectionState.Text = "State : Connected";
+        UpdateUiState();
+        await Sleep(0.3);
+        Check("battery-connected", "?", visible: true);
+
+        bt_Measurement_Click(this, EventArgs.Empty);
+        if (phase != Phase.Measuring)
+        {
+            throw new CheckFailed([$"phase {phase} after Start Measurement"]);
+        }
+
+        // 2. 最初のパケットの残量はすぐ出る(区切りの終わりを待たない)。最初の区切りはそのパケットから数える
+        await Send(1, _ => 5);
+        Check("battery-first", "5", visible: true);
+        await Send(BatteryWindow - 1, _ => 5);
+        Check("battery-5", "5", visible: true);
+
+        // 3. 区切りの途中では変わらず、区切りの終わりで一番多かった残量になる
+        foreach (var level in new[] { 4, 3, 2, 1, 0 })
+        {
+            await Send(BatteryWindow - 1, _ => level);
+            Check($"battery-{level}-before-window-end", Label(level + 1), visible: true);
+            await Send(1, _ => level);
+            Check($"battery-{level}", Label(level), visible: true);
+            if (level == 3)
+            {
+                await WindowSnapshot(dir, "battery-window");
+            }
+        }
+
+        // 4. 段の境目の揺れ: 3 が多い区切りは 3、2 が多い区切りは 2(区切りの途中で揺れない)。同数なら低い方
+        await Send(BatteryWindow, k => k % 3 == 2 ? 2 : 3);
+        Check("battery-flicker-mostly-3", "3", visible: true);
+        await Send(BatteryWindow - 1, k => k % 3 == 2 ? 3 : 2);
+        Check("battery-flicker-before-window-end", "3", visible: true);
+        await Send(1, _ => 2);
+        Check("battery-flicker-mostly-2", "2", visible: true);
+        await Send(BatteryWindow, k => k % 2 == 0 ? 4 : 3);
+        Check("battery-tie-4-3", "3", visible: true);
+
+        // 5. 切断で "?" に戻る(次に繋いだ端末の残量と取り違えない)。繋ぎ直すと、また最初のパケットからすぐ出る
+        OnPeripheralDisconnected(memeLib, MEMEStatus.MEMELIB_OK);
+        await Wait("disconnected", 15, () => phase is Phase.Idle or Phase.DeviceFound);
+        await Sleep(0.3);
+        Check("battery-disconnected", "?", visible: true);
+        phase = Phase.Connected;
+        UpdateUiState();
+        bt_Measurement_Click(this, EventArgs.Empty);
+        await Send(50, _ => 1);
+        Check("battery-reconnected", "1", visible: true);
+        OnPeripheralDisconnected(memeLib, MEMEStatus.MEMELIB_OK);
+        await Wait("disconnected 2", 15, () => phase is Phase.Idle or Phase.DeviceFound);
+        await Sleep(0.3);
+
+        // 6. 再生中は出さない。再生を終えたら戻る(再生するのは 1 回目の計測の CSV)
+        var csv = Directory.GetFiles(setting.SaveFilePath).Where(CsvFile.IsSupported).MaxBy(f => new FileInfo(f).Length);
+        if (csv is null)
+        {
+            problems.Add("no CSV saved");
+        }
+        else
+        {
+            LoadReplayFile(csv);
+            await Sleep(1);
+            Check("battery-replay", "", visible: false);
+            EndReplaySession();
+            await Sleep(0.3);
+            Check("battery-after-replay", "?", visible: true);
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new CheckFailed(problems);
+        }
+    }
+
+    /// <summary>ウィンドウ全体。DrawToBitmap に写らないグラフ画面(WebView2)は、ページを撮って同じ位置に重ねる</summary>
+    private async Task WindowSnapshot(string dir, string name)
+    {
+        using var bmp = new Bitmap(Width, Height);
+        DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+        using (var page = new MemoryStream())
+        {
+            await web.WebView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, page);
+            page.Position = 0;
+            using var shot = Image.FromStream(page);
+            var at = web.WebView.PointToScreen(Point.Empty);
+            using var g = Graphics.FromImage(bmp);
+            g.DrawImage(shot, new Rectangle(at.X - Left, at.Y - Top, web.WebView.Width, web.WebView.Height));
+        }
+
+        bmp.Save(Path.Combine(dir, name + ".png"));
     }
 
     #endregion

@@ -49,6 +49,7 @@ namespace MEME_Academic_Sample
             this.measureRow = new System.Windows.Forms.FlowLayoutPanel();
             this.bt_Measurement = new MEME_Academic_Sample.UI.RoundedButton();
             this.bt_SaveArtifacts = new MEME_Academic_Sample.UI.RoundedButton();
+            this.batteryChip = new MEME_Academic_Sample.UI.BatteryChip();
             this.bt_FreeMarking = new MEME_Academic_Sample.UI.RoundedButton();
             this.separator3 = new System.Windows.Forms.Panel();
             this.row_SuccessRate = new System.Windows.Forms.Panel();
@@ -355,6 +356,7 @@ namespace MEME_Academic_Sample
             this.measureRow.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
             this.measureRow.Controls.Add(this.bt_Measurement);
             this.measureRow.Controls.Add(this.bt_SaveArtifacts);
+            this.measureRow.Controls.Add(this.batteryChip);
             this.measureRow.Margin = new System.Windows.Forms.Padding(0);
             this.measureRow.Name = "measureRow";
             this.measureRow.Size = new System.Drawing.Size(258, 34);
@@ -379,6 +381,14 @@ namespace MEME_Academic_Sample
             this.bt_SaveArtifacts.UseVisualStyleBackColor = true;
             this.bt_SaveArtifacts.Visible = false;
             this.bt_SaveArtifacts.Click += new System.EventHandler(this.bt_SaveArtifacts_Click);
+            //
+            // batteryChip
+            //
+            // Start Measurement(左右の余白 3 + 幅 140)の右に置き、右端を区切り線(x = 261)に揃える。高さはボタンの中央に合わせる
+            this.batteryChip.Margin = new System.Windows.Forms.Padding(63, 6, 3, 3);
+            this.batteryChip.Name = "batteryChip";
+            this.batteryChip.Size = new System.Drawing.Size(52, 22);
+            this.batteryChip.TabIndex = 2;
             //
             // bt_FreeMarking
             //
@@ -565,6 +575,7 @@ namespace MEME_Academic_Sample
         private System.Windows.Forms.FlowLayoutPanel measureRow;
         private MEME_Academic_Sample.UI.RoundedButton bt_Measurement;
         private MEME_Academic_Sample.UI.RoundedButton bt_SaveArtifacts;
+        private MEME_Academic_Sample.UI.BatteryChip batteryChip;
         private MEME_Academic_Sample.UI.RoundedButton bt_FreeMarking;
         private System.Windows.Forms.Panel separator3;
         private System.Windows.Forms.Panel row_SuccessRate;

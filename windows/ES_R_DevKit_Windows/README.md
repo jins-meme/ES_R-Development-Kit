@@ -31,6 +31,11 @@ and it is the same page across the three apps (Mac / Windows / Android). The con
 - **File Replay** — Loads and plays back a recorded CSV (see [File Replay](#file-replay))
 - **Select Mode / Trans Speed / Accel Range / Gyro Range** — Reads the device's current values on connection and reflects them
 - **Start Measurement** — Starts and stops measurement and CSV recording
+- **Battery** (right of `Start Measurement`) — The glasses' battery level, 1–5 bars; a lightning bolt means charging (level 0).
+  The level arrives in every data packet, so it shows `?` until measurement starts and goes back to `?` on disconnect.
+  The first packet's level is shown at once; after that the display changes only once every 500 packets (5 s at 100 Hz, 10 s at 50 Hz),
+  to the level seen most often in those packets (the lower one on a tie), because the level flickers between two values near a boundary.
+  Hidden during File Replay
 - **Free Marking** — Puts `X` in the ARTIFACT column of the next row. The position is also shown as a mark on the graph
 - **Success rate / Communication** — Reception success rate and the communication rate over the last second
 - **Graph view** — Display width (60 / 30 / 15 / 10 seconds), ◀◀ ▶▶ and LIVE, per-graph vertical zoom (− / + / Auto / ↺),
@@ -85,6 +90,7 @@ Layout of `MEME_Academic_Sample`:
 | `ShelfModeForm.cs` | Confirmation dialog for Shelf mode |
 | `UI/UiTheme.cs` | Corner radius and border color. Matched to the Mac version's `cornerRadius: 6` |
 | `UI/RoundedButton.cs` | Rounded button. Standard buttons have square corners, so this is drawn by hand |
+| `UI/BatteryChip.cs` | Battery level of the glasses (battery icon with 5 bars and the number; a lightning bolt for charging) |
 
 ## File Replay
 
@@ -221,6 +227,7 @@ Mac version features have been ported in stages, and by now all of them are in p
 | gz-compressed CSV saving (loading `.csv` / `.csv.gz`) | Implemented |
 | Shelf mode transition by long-pressing `Disconnect` | Implemented |
 | Detector notifications and result tables (the page's notify / table / records) | Implemented (notifications require Windows App Runtime) |
+| Battery level of the glasses | Implemented (the Mac version does not show it yet) |
 
 Quaternion mode has no waveforms that can be drawn on the graph, so the graph view shows "No graph to display in this mode"
 (the Mac version does the same). Standard mode has two EOG samples per packet, and the page draws both.
@@ -231,7 +238,7 @@ An entry point for verifying that the graph view works from environments where t
 It writes the result (`result.json`) and snapshots (PNG) to the specified folder, and the app closes itself. It is not included in Release builds.
 
 ```
-JINS_MEME_DataLogger.exe --autotest <output folder> [--suite live|replay|zip|engines|settings|webcrash|reconnect] [--csv <CSV>] [--zip <zip>]
+JINS_MEME_DataLogger.exe --autotest <output folder> [--suite live|replay|zip|engines|settings|webcrash|reconnect|lowbattery|battery] [--csv <CSV>] [--zip <zip>]
                          [--mode full|standard] [--seconds 20] [--badzips <folder>] [--probe <JS expression | @file>]
                          [--probe-live <same>] [--expect <blinks,EMR,EML[,step events]>] [--real [--device <address or name suffix>]]
                          [--socket <port> [--socket-stall]] [--replay-mode update|temp|cache]
@@ -251,6 +258,8 @@ During a self-test the daily cache goes to `<output folder>\csv\logic4-cache` (G
 | `settings` | Captures the settings screen and the Display Engine dialog (including its form during measurement) |
 | `webcrash` | While measuring with the rows of `--csv` streaming in, and while playing back that CSV, crashes the graph view's process (DevTools `Page.crash`). Verifies that measurement and playback continue on the reloaded page |
 | `reconnect` | Disconnect during measurement → reconnect and verify that `Start Measurement` starts measuring, and that the CSV of the disconnected session is closed the same way as on stop (files are split, NUM does not continue, Artifacts added are written back). Uses a real device with `--real`, otherwise streams the rows of `--csv` |
+| `lowbattery` | Feeds the device's low-battery SLEEP notice (mode report 0x83 with mode 0x10) into the receive path and checks that the mode is not overwritten, that the following disconnect shows `Disconnected (Battery empty: …)` and closes the CSV, and that a disconnect without the notice, or more than 30 seconds after it, does not. Uses a real device with `--real`, otherwise streams the rows of `--csv` |
+| `battery` | Checks the battery display: `?` when only connected, the first packet's level at once, then the most frequent level of every 500 packets (5 → 0, where 0 shows as charging; no change in the middle of a window; a 3/2 flicker settles to the majority, the lower one on a tie), back to `?` on disconnect and shown at once again after reconnecting, and hidden during File Replay. Streams samples that differ only in battery level (needs neither BLE nor `--csv`) and saves `battery-<state>.png` for each state |
 
 `--socket` enables TCP output on that port only for the duration of the test; during `live` the test itself receives from it and checks that the header and rows received
 match the saved CSV (excluding the ARTIFACT column). Adding `--socket-stall` makes the receiving side stop reading, and verifies that measurement does not stop

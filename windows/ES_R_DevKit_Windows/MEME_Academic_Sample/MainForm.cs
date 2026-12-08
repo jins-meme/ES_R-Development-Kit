@@ -51,6 +51,23 @@ public partial class MainForm : Form
     private long lowBatterySleepTicks;
 
     /// <summary>
+    /// 画面に出している電池残量(0〜5、-1 = まだ分からない)。<see cref="VoteBattery"/> が決めた値で、
+    /// 変わったときだけ画面(batteryChip)へ出す。切断で -1 に戻す(Android・iOS と同じ)
+    /// </summary>
+    private int deviceBattery = -1;
+
+    /// <summary>
+    /// 電池残量を決め直す間隔(パケット数。100Hz で 5 秒、50Hz で 10 秒)。残量はパケットごとに届くが、
+    /// 段の境目では 3,3,3,2,3,2,2,3,… と揺れるので、この数ごとに一番多かった値だけを出す
+    /// </summary>
+    internal const int BatteryWindow = 500;
+
+    /// <summary>今の区切りで残量ごとに何パケット来たか(受信スレッドだけが触る)</summary>
+    private readonly int[] batteryVotes = new int[UI.BatteryChip.Steps + 1];
+
+    private int batteryVoteCount;
+
+    /// <summary>
     /// 長押しが成立した押下の Click を 1 回だけ捨てるフラグ。WinForms の Click は
     /// マウスを離した時点で走るため、これが無いと確認ダイアログを出しながら切断してしまう。
     /// </summary>
@@ -307,6 +324,7 @@ public partial class MainForm : Form
         var wasMeasuring = phase == Phase.Measuring;
         stats.StopMeasurement();
         persistence.End();
+        ShowBattery(-1);   // 次に繋いだ端末の残量と取り違えないよう、分からない("?")に戻す
         RunOnUi(outputs.NoteDataFile);
 
         RunOnUi(() =>
@@ -347,6 +365,7 @@ public partial class MainForm : Form
     {
         var recordedUtc = DateTime.UtcNow;
         var measuring = phase == Phase.Measuring;
+        VoteBattery(data.BattLv);
 
         // グラフへは先頭パケットも渡す(サンプル番号は計測開始からの全パケットの通し番号。BRIDGE.md の push)。
         // 値は start の columns の並び。モードと違う型のサンプルは渡さない
@@ -382,6 +401,53 @@ public partial class MainForm : Form
         if (freeMarking && mode.HasGraph)
         {
             RunOnUi(() => web.Mark(i, "X"));
+        }
+    }
+
+    /// <summary>
+    /// パケットの電池残量を数え、<see cref="BatteryWindow"/> パケットごとに一番多かった値(同数なら低い方)を出す(受信スレッド)。
+    /// まだ分からない("?")ときは、待たせないよう最初のパケットの値をすぐ出し、そこから数え直す
+    /// </summary>
+    private void VoteBattery(int level)
+    {
+        if (level is < 0 or > UI.BatteryChip.Steps)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref deviceBattery) < 0)
+        {
+            Array.Clear(batteryVotes);
+            batteryVoteCount = 0;
+            ShowBattery(level);
+        }
+
+        batteryVotes[level]++;
+        if (++batteryVoteCount < BatteryWindow)
+        {
+            return;
+        }
+
+        var best = 0;
+        for (var v = 1; v < batteryVotes.Length; v++)
+        {
+            if (batteryVotes[v] > batteryVotes[best])
+            {
+                best = v;
+            }
+        }
+
+        Array.Clear(batteryVotes);
+        batteryVoteCount = 0;
+        ShowBattery(best);
+    }
+
+    /// <summary>電池残量を左の欄に出す(どのスレッドからでも。値が変わったときだけ UI スレッドへ回す)。-1 で "?" に戻す</summary>
+    private void ShowBattery(int level)
+    {
+        if (Interlocked.Exchange(ref deviceBattery, level) != level)
+        {
+            RunOnUi(() => batteryChip.Level = Volatile.Read(ref deviceBattery));
         }
     }
 
@@ -436,6 +502,8 @@ public partial class MainForm : Form
         // 再生中は、ページで付けた Artifact を今すぐ CSV へ書き戻すボタンを出す(Disconnect でも書き戻す)。
         // 再生・一時停止・速度・位置の操作はグラフ画面(ページ)の中にある。
         bt_SaveArtifacts.Visible = inReplaySession;
+        // 電池残量は繋いだ端末のもの。再生中は端末が無いので出さない
+        batteryChip.Visible = !inReplaySession;
 
         settingToolStripMenuItem.Enabled = !measuring;
         displayEngineToolStripMenuItem.Enabled = !measuring;
