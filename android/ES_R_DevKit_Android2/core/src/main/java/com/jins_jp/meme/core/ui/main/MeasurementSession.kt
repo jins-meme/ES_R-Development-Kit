@@ -13,6 +13,7 @@ import com.jins_jp.meme.core.ble.MemeBleRepository
 import com.jins_jp.meme.core.ble.MemeCipher
 import com.jins_jp.meme.core.ble.MemeCommands
 import com.jins_jp.meme.core.ble.gattDisconnectReason
+import com.jins_jp.meme.core.data.BatteryVote
 import com.jins_jp.meme.core.data.CsvWriter
 import com.jins_jp.meme.core.data.DataParser
 import com.jins_jp.meme.core.data.LabelMerger
@@ -167,6 +168,10 @@ class MeasurementSession(
     // 端末(ES_R)電池残量ログの間引き状態（[logBatteryLevel]）。
     private var lastLoggedBattery = Int.MIN_VALUE
     private var lastBatteryLogAt = 0L
+    /** 画面に出す電池残量(500 パケットごとに一番多かった値。段の境目の揺れを見せない)。MainUiState.batteryLevel はこれ */
+    private val batteryVote = BatteryVote()
+    /** 直近に受けたパケットそのままの電池残量(-1 = 未受信)。切断の記録とログ用(画面の値は揺れを抑えて遅れるので使わない) */
+    private var lastRawBattery = -1
     /** 端末が電池切れで SLEEP に入ると知らせてきた時刻(elapsedRealtime)。直後の切断の理由を LOW_BATTERY_SLEEP にする */
     private var lowBatterySleepAt: Long? = null
 
@@ -515,7 +520,7 @@ class MeasurementSession(
                     val sleptForBattery = lowBatterySleepAt?.let { SystemClock.elapsedRealtime() - it <= LOW_BATTERY_SLEEP_WINDOW_MS } == true
                     lowBatterySleepAt = null
                     val reason = gattDisconnectReason(status).let { if (sleptForBattery) "LOW_BATTERY_SLEEP($it)" else it }
-                    csv.writeDisconnect(System.currentTimeMillis(), status, reason, _ui.value.batteryLevel)
+                    csv.writeDisconnect(System.currentTimeMillis(), status, reason, lastRawBattery)
                     // 起動直後は connection(StateFlow) の初期値 Disconnected がそのまま
                     // 流れてくる。接続した形跡がない（status 未設定かつ非計測）なら
                     // 実際の切断ではないのでログに残さない。
@@ -523,9 +528,12 @@ class MeasurementSession(
                         Log.i(
                             TAG,
                             "disconnected: status=$status ($reason) measuring=$wasMeasuring " +
-                                "battery=${_ui.value.batteryLevel}/5 rows=${csv.recordedRows}",
+                                "battery=$lastRawBattery/5 rows=${csv.recordedRows}",
                         )
                     }
+                    // 次に繋いだ端末の残量と取り違えないよう、分からない("?")に戻す(画面の値は下の _ui.update で)
+                    batteryVote.reset()
+                    lastRawBattery = -1
                     if (wasMeasuring) {
                         web.stop()
                         // 判定器の表はページが stop の後に送る残りを待ってから閉じる(閉じる前に次の計測が始まっていたら何もしない)
@@ -868,12 +876,14 @@ class MeasurementSession(
             outputs.recordSample(counter.totalCount, prevTimeMs)     // 判定器の表の DATE 列(同じ NUM の行の DATE)
         }
 
-        val battery = packets.last().batteryLevel.toInt()
-        logBatteryLevel(battery)
+        // 電池残量: 画面へは 500 パケットごとに一番多かった値(BatteryVote)。logcat と切断の記録はパケットそのままの値
+        for (packet in packets) batteryVote.add(packet.batteryLevel.toInt())
+        lastRawBattery = packets.last().batteryLevel.toInt()
+        logBatteryLevel(lastRawBattery)
         _ui.update {
             it.copy(
                 recordingRows = csv.recordedRows,
-                batteryLevel = battery,
+                batteryLevel = batteryVote.level,
             )
         }
 
@@ -915,7 +925,7 @@ class MeasurementSession(
         if (modeVal == MemeBleConstants.MODE_SLEEP) {
             // 問い合わせていない通知。電池切れで端末が SLEEP に入る(この後すぐ切断される)。前は「モード設定: Mode 16 / 50Hz」と出ていた
             lowBatterySleepAt = SystemClock.elapsedRealtime()
-            Log.i(TAG, "device reported SLEEP (low-voltage auto sleep) battery=${_ui.value.batteryLevel}/5 rows=${csv.recordedRows}")
+            Log.i(TAG, "device reported SLEEP (low-voltage auto sleep) battery=$lastRawBattery/5 rows=${csv.recordedRows}")
             _ui.update { it.copy(toast = "Battery empty: the glasses went to sleep (low voltage). Please charge them.") }
             return
         }

@@ -9,12 +9,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Battery0Bar
 import androidx.compose.material.icons.filled.Battery2Bar
 import androidx.compose.material.icons.filled.Battery3Bar
 import androidx.compose.material.icons.filled.Battery5Bar
 import androidx.compose.material.icons.filled.Battery6Bar
 import androidx.compose.material.icons.automirrored.filled.BatteryUnknown
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -114,10 +114,14 @@ internal fun MeasureCard(ui: MainUiState, session: MeasurementSession) {
     }
 }
 
+/**
+ * メガネの電池残量(0〜5。分からなければ "?")。0 は充電中なので充電の絵だけを出し、数字は出さない(Windows・Mac・iOS と同じ)。
+ * 値は MeasurementSession が 500 パケットごとに一番多かった残量に決めたもの(段の境目の揺れを見せない)。
+ */
 @Composable
 private fun BatteryIcon(level: Int) {
-    val (icon, desc) = when (level) {
-        0 -> Icons.Filled.Battery0Bar to "0"
+    val (icon, label) = when (level) {
+        0 -> Icons.Filled.BatteryChargingFull to null
         1 -> Icons.Filled.Battery2Bar to "1"
         2 -> Icons.Filled.Battery3Bar to "2"
         3 -> Icons.Filled.Battery5Bar to "3"
@@ -125,7 +129,7 @@ private fun BatteryIcon(level: Int) {
         5 -> Icons.Filled.BatteryFull to "5"
         else -> Icons.AutoMirrored.Filled.BatteryUnknown to "?"
     }
-    AssistChip(onClick = {}, label = { Text(desc) }, leadingIcon = {
-        Icon(icon, contentDescription = null)
+    AssistChip(onClick = {}, label = { if (label != null) Text(label) }, leadingIcon = {
+        Icon(icon, contentDescription = if (label == null) "Charging" else null)
     })
 }
