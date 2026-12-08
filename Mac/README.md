@@ -30,6 +30,10 @@ When, successfully build, sample UI shows up.
 
 * When your JINS MEME ES_R is connected, "Start Measurement" button shows up.
 * Press "Start Measurement" button to start working JINS MEME
+* While connected, the glasses' battery level is shown to the right of "Start Measurement" (1–5 bars; a lightning bolt means charging, level 0).
+  The level arrives in the data packets, so it shows `?` until measurement starts. The first packet's level is shown at once;
+  after that the display changes only once every 500 packets, to the level seen most often (the lower one on a tie),
+  because the level flickers between two values near a boundary (the same as the Windows version)
 ![screen shot 2017-06-06 at 18 02 08](https://cloud.githubusercontent.com/assets/18042520/26821755/7ef5c136-4ae2-11e7-9913-27c6ee52397d.png)
 
 ### STEP2B Using Mock Mode

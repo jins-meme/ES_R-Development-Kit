@@ -140,6 +140,10 @@ private struct LeftColumnView: View {
                     }
                     .help("グラフで付けた Artifact を再生中の CSV へ書き戻す（切断時にも書き戻す）")
                 }
+                if viewModel.showBattery {
+                    Spacer(minLength: 8)
+                    BatteryChip(level: viewModel.batteryLevel)
+                }
             }
 
             if viewModel.showFreeMarking {
@@ -191,6 +195,68 @@ private struct ConnectButton: View {
         // 来なかった場合に、次の1タップを取りこぼさないため。
         .onChange(of: viewModel.showingShelfDialog) { _, showing in
             if !showing { suppressClick = false }
+        }
+    }
+}
+
+/// メガネの電池残量(Windows の BatteryChip と同じ形): 角丸の枠に電池の絵(5 目盛り)と数字。
+/// 0 は充電中なので稲妻を重ね、数字は出さない。-1 はまだ分からない("?"。残量はデータパケットに乗ってくるので計測を始めるまで分からない)
+private struct BatteryChip: View {
+    let level: Int
+
+    private var known: Bool { level >= 0 }
+    private var charging: Bool { level == 0 }
+
+    private var helpText: String {
+        if !known { return "Glasses battery: shown while measuring" }
+        if charging { return "Glasses battery: charging" }
+        return "Glasses battery: \(level) / \(MEMEViewModel.batterySteps)"
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            BatteryGlyph(level: level)
+            if !charging {
+                Text(known ? "\(level)" : "?").monospacedDigit()
+            }
+        }
+        .foregroundStyle(known ? Color.primary : Color.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3), lineWidth: 1))
+        .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(helpText)
+    }
+}
+
+/// 電池の絵: 枠・5 目盛り・右の出っ張り。充電中(0)は稲妻を重ねる
+private struct BatteryGlyph: View {
+    let level: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(lineWidth: 1)
+                HStack(spacing: 1) {
+                    ForEach(0..<MEMEViewModel.batterySteps, id: \.self) { k in
+                        Rectangle().opacity(k < level ? 1 : 0)
+                    }
+                }
+                .padding(2)
+                if level == 0 {
+                    // 稲妻は枠の上下に少しはみ出させて大きく見せ、枠と重なる所は背景の色の縁で切る
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 12, weight: .bold))
+                }
+            }
+            .frame(width: 23, height: 11)
+            Rectangle()
+                .frame(width: 2, height: 5)
         }
     }
 }

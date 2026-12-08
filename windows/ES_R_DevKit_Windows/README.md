@@ -227,7 +227,7 @@ Mac version features have been ported in stages, and by now all of them are in p
 | gz-compressed CSV saving (loading `.csv` / `.csv.gz`) | Implemented |
 | Shelf mode transition by long-pressing `Disconnect` | Implemented |
 | Detector notifications and result tables (the page's notify / table / records) | Implemented (notifications require Windows App Runtime) |
-| Battery level of the glasses | Implemented (the Mac version does not show it yet) |
+| Battery level of the glasses | Implemented (the Mac version shows it only while connected) |
 
 Quaternion mode has no waveforms that can be drawn on the graph, so the graph view shows "No graph to display in this mode"
 (the Mac version does the same). Standard mode has two EOG samples per packet, and the page draws both.

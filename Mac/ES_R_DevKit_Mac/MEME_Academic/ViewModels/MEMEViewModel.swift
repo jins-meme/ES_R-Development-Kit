@@ -62,6 +62,12 @@ final class MEMEViewModel: NSObject {
     var communicationText: String = "0.0%"
     var communicationValue: Double = 0
 
+    // Battery
+    /// メガネの電池残量(0〜5。0 は充電中、-1 = まだ分からない "?")。データパケットに乗ってくるので計測中だけ分かる。
+    /// 段の境目では 3,3,2,3,2,… と揺れるので、batteryWindow パケットごとに一番多かった値だけを出す(voteBattery。Windows と同じ)。
+    /// 切断で -1 に戻す
+    var batteryLevel: Int = -1
+
     // App / Network info
     var appVersionText: String = ""
     var localAddressText: String = "IP address:"
@@ -89,6 +95,14 @@ final class MEMEViewModel: NSObject {
     private var isFreeMarking = false
     /// 端末が電池切れの SLEEP を知らせてきた時刻(直後の切断の表示を「電池切れ」にする)
     private var lowBatterySleepAt: Date?
+
+    /// 電池残量の段の数(残量は 0〜5)。下の batteryVotes の初期値からも読むので nonisolated
+    nonisolated static let batterySteps = 5
+    /// 電池残量を決め直す間隔(パケット数。100Hz で 5 秒、50Hz で 10 秒)
+    nonisolated static let batteryWindow = 500
+    /// 今の区切りで残量ごとに何パケット来たか(voteBattery。100Hz で書き換えるので観測の対象から外す)
+    @ObservationIgnored private var batteryVotes = [Int](repeating: 0, count: MEMEViewModel.batterySteps + 1)
+    @ObservationIgnored private var batteryVoteCount = 0
 
     private var peripheralManager: CBPeripheralManager?
     private var socket: TCPSocket?
@@ -634,6 +648,8 @@ final class MEMEViewModel: NSObject {
         (phase == .connected || phase == .replaying) ? "Disconnect" : "Connect"
     }
     var showMeasurement: Bool { isConnected }
+    /// 電池残量は繋いだ端末のもの。Start Measurement と同じく接続中(計測中を含む)だけ出す(再生中は端末が無い)
+    var showBattery: Bool { isConnected }
     var showFreeMarking: Bool { phase == .measuring }
     /// 再生中は「Save Artifacts」(付けた Artifact を今すぐ CSV へ書き戻す)を出す。
     /// 再生・一時停止・速度・シークはグラフ画面の中にある。
@@ -718,6 +734,7 @@ extension MEMEViewModel: MEMELibAcademicDelegate {
         foundDevices.removeAll()
         selectedDevice = ""
         phase = .idle
+        batteryLevel = -1       // 次に繋いだ端末の残量と取り違えないよう、分からない("?")に戻す
         web.stop()
         // 計測中に切れた(電池切れ・電波など)ときも、停止と同じく締める。
         // 締めないと次の計測が同じ CSV に書き足され、NUM も続きから数えられてしまう。
@@ -751,6 +768,7 @@ extension MEMEViewModel: MEMELibAcademicDelegate {
     /// 受信パケットを CSV／ソケットへ流す。このパケットの行へ Free Marking の X を書いたら
     /// true を返す（呼び出し側がグラフの同じサンプル位置へ印を出す）。
     private func ingestPacket(data: AcademicData) -> Bool {
+        voteBattery(Int(data.battLv))
         // 受信時刻をサンプル自身に持たせる。CSV/ソケットの DATE 列はこの時刻を使う。
         data.date = Date()
         var freeMarked = false
@@ -771,6 +789,30 @@ extension MEMEViewModel: MEMELibAcademicDelegate {
         }
         stats.bumpDataCount()
         return freeMarked
+    }
+
+    /// パケットの電池残量を数え、batteryWindow パケットごとに一番多かった値(同数なら低い方)を出す。
+    /// まだ分からない("?")ときは、待たせないよう最初のパケットの値をすぐ出し、そこから数え直す(Windows の VoteBattery と同じ)
+    private func voteBattery(_ level: Int) {
+        guard (0...Self.batterySteps).contains(level) else { return }
+        if batteryLevel < 0 {
+            batteryVotes = [Int](repeating: 0, count: Self.batterySteps + 1)
+            batteryVoteCount = 0
+            batteryLevel = level
+        }
+        batteryVotes[level] += 1
+        batteryVoteCount += 1
+        guard batteryVoteCount >= Self.batteryWindow else { return }
+        var best = 0
+        for v in 1...Self.batterySteps where batteryVotes[v] > batteryVotes[best] {
+            best = v
+        }
+        batteryVotes = [Int](repeating: 0, count: Self.batterySteps + 1)
+        batteryVoteCount = 0
+        // 同じ値を入れ直すと画面が描き直されるので、変わったときだけ
+        if batteryLevel != best {
+            batteryLevel = best
+        }
     }
 }
 
