@@ -129,7 +129,15 @@ private fun BatteryIcon(level: Int) {
         5 -> Icons.Filled.BatteryFull to "5"
         else -> Icons.AutoMirrored.Filled.BatteryUnknown to "?"
     }
-    AssistChip(onClick = {}, label = { if (label != null) Text(label) }, leadingIcon = {
-        Icon(icon, contentDescription = if (label == null) "Charging" else null)
-    })
+    if (label == null) {
+        // 充電中は数字が無いので、絵を label の側に置く(leadingIcon にすると、空の label の余白が右に残る)。
+        // 色は leadingIcon と同じ primary に揃える
+        AssistChip(onClick = {}, label = {
+            Icon(icon, contentDescription = "Charging", tint = MaterialTheme.colorScheme.primary)
+        })
+    } else {
+        AssistChip(onClick = {}, label = { Text(label) }, leadingIcon = {
+            Icon(icon, contentDescription = null)
+        })
+    }
 }
