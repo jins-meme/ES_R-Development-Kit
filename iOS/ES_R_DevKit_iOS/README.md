@@ -31,7 +31,9 @@ Use the **MEME_Academic Mock** scheme (launch argument `-mock`) to run without a
 * **Connect to MEME device**: ▶ replays a logged CSV (`.csv` / `.csv.gz`) in the graph page, the display icon opens
   **Display Engine** (the zip that draws the graphs), the gear opens **Settings**.
   Holding **Disconnect** for 5 seconds while connected (not measuring) offers **shelf mode**.
-* **Measure**: rows recorded, battery (0–5), success rate (from the packet counter) and communication rate.
+* **Measure**: rows recorded, battery (1–5; level 0 means charging and shows a charging icon), success rate
+  (from the packet counter) and communication rate. The battery level is re-decided every 500 packets as the most
+  frequent value (a tie goes to the lower level), so it does not flicker at a boundary; the first packet is shown at once.
 * The rest of the screen is the graph page (`webview/`, built-in `standard.zip`; see `webview/BRIDGE.md`).
 
 ## Settings

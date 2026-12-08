@@ -114,7 +114,13 @@ final class MEMEViewModel: NSObject {
     /// ページで付けた Artifact(計測中はサンプル番号、再生中は CSV のデータ行の番号)。停止時に CSV へ書き戻す
     @ObservationIgnored private var pendingArtifacts = ArtifactBuffer()
     @ObservationIgnored private var isFreeMarking = false
+    /// 直近に受けたパケットそのままの電池残量(-1 = 未受信)。切断の記録とログ用(画面の値は揺れを抑えて遅れるので使わない)
     @ObservationIgnored private var lastBattery = -1
+    /// 画面に出す電池残量(voteBattery が 500 パケットごとに一番多かった値に決める。-1 = まだ分からない)。tick で batteryLevel へ写す
+    @ObservationIgnored private var shownBattery = -1
+    /// 今の区切りで残量ごとに何パケット来たか(voteBattery)
+    @ObservationIgnored private var batteryVotes = [Int](repeating: 0, count: MEMEViewModel.batterySteps + 1)
+    @ObservationIgnored private var batteryVoteCount = 0
     @ObservationIgnored private var tickTimer: Timer?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     /// Disconnect ボタンなど意図した切断か(true の間は再接続しない)
@@ -138,6 +144,11 @@ final class MEMEViewModel: NSObject {
     private static let outputsStopGrace: TimeInterval = 1.0
     /// 画面の数字を写す周期(Android の commTicker と同じ)
     private static let tickInterval: TimeInterval = 0.4
+    /// 電池残量の段の数(残量は 0〜5。0 は充電中)。上の batteryVotes の初期値からも読むので nonisolated
+    nonisolated static let batterySteps = 5
+    /// 電池残量を決め直す間隔(パケット数。100Hz で 5 秒、50Hz で 10 秒)。段の境目では 3,3,2,3,2,… と揺れるので
+    /// この数ごとに一番多かった値だけを出す(Windows・Mac・Android と同じ)
+    nonisolated static let batteryWindow = 500
     /// Disconnect の長押しで Shelf mode の確認を出すまでの時間
     static let shelfLongPressSeconds: Double = 5
 
@@ -361,7 +372,31 @@ final class MEMEViewModel: NSObject {
     private func publishCounters() {
         recordingRows = csv.rowCount
         successRate = counter.successRate
-        batteryLevel = lastBattery
+        // 電池残量は voteBattery が決めた値(パケットそのままの lastBattery ではない)。変わったときだけ入れる
+        if batteryLevel != shownBattery {
+            batteryLevel = shownBattery
+        }
+    }
+
+    /// パケットの電池残量を数え、batteryWindow パケットごとに一番多かった値(同数なら低い方)を shownBattery にする。
+    /// まだ分からない(-1)ときは、待たせないよう最初のパケットの値をすぐ出し、そこから数え直す(Windows の VoteBattery と同じ)
+    private func voteBattery(_ level: Int) {
+        guard (0...Self.batterySteps).contains(level) else { return }
+        if shownBattery < 0 {
+            batteryVotes = [Int](repeating: 0, count: Self.batterySteps + 1)
+            batteryVoteCount = 0
+            shownBattery = level
+        }
+        batteryVotes[level] += 1
+        batteryVoteCount += 1
+        guard batteryVoteCount >= Self.batteryWindow else { return }
+        var best = 0
+        for v in 1...Self.batterySteps where batteryVotes[v] > batteryVotes[best] {
+            best = v
+        }
+        batteryVotes = [Int](repeating: 0, count: Self.batterySteps + 1)
+        batteryVoteCount = 0
+        shownBattery = best
     }
 
     // MARK: - Graph (WebView)
@@ -504,6 +539,7 @@ final class MEMEViewModel: NSObject {
     private func ingest(_ data: AcademicData) {
         guard phase == .measuring else { return }
         lastBattery = Int(data.battLv)
+        voteBattery(lastBattery)
         let mode = MeasurementMode(of: data)
         #if DEBUG
         debugNote(data, mode: mode)
@@ -643,6 +679,7 @@ extension MEMEViewModel: MEMELibAcademicDelegate {
         firmwareVersion = nil
         batteryLevel = -1
         lastBattery = -1
+        shownBattery = -1
         isReconnecting = false
         if isEnteringShelf {
             // SHELF 送信後の切断は、端末が移行を受理した合図

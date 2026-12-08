@@ -242,13 +242,14 @@ private struct MeasureCard: View {
     }
 }
 
-/// 電池残量(0〜5。0 は充電中。分からなければ ?)
+/// 電池残量(0〜5。分からなければ ?)。0 は充電中なので充電の絵だけを出し、数字は出さない(Windows・Mac・Android と同じ)。
+/// 値は MEMEViewModel.voteBattery が 500 パケットごとに一番多かった残量に決めたもの(段の境目の揺れを見せない)
 private struct BatteryChip: View {
     let level: Int
 
     private var symbol: String {
         switch level {
-        case 0: return "battery.0percent"
+        case 0: return "battery.100percent.bolt"
         case 1, 2: return "battery.25percent"
         case 3: return "battery.50percent"
         case 4: return "battery.75percent"
@@ -257,16 +258,28 @@ private struct BatteryChip: View {
         }
     }
 
+    private var accessibilityText: String {
+        switch level {
+        case 0: return "Glasses battery: charging"
+        case 1...5: return "Glasses battery: \(level) of 5"
+        default: return "Glasses battery: unknown"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-            Text(level >= 0 ? "\(level)" : "?").monospacedDigit()
+            if level != 0 {
+                Text(level > 0 ? "\(level)" : "?").monospacedDigit()
+            }
         }
         .font(.footnote)
         .foregroundStyle(Theme.ink)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
     }
 }
 
