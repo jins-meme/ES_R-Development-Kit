@@ -14,6 +14,7 @@ import com.jins_jp.meme.core.data.MemeMode
 import com.jins_jp.meme.core.data.MemeQuality
 import com.jins_jp.meme.core.data.decompressIfGzip
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -60,7 +61,8 @@ import java.io.File
  *       # --ez autotest_outputs true を足すと、高機能版の設定の Notify(立ち座り)・CSV(高さ・速度)をオンにして読み込み直してから計測し、
  *       # 判定器の表の CSV ができたこと・行数が 0 でないこと・NUM がデータ CSV の範囲に入っていること・DATE が入っていること・
  *       # 通知を受けた回数(立ち座りが無ければ 0 でよい)を outputs に書く。autotest_bg と一緒なら、画面オフの間も行が届いたかも見る
- *       # (webview/BRIDGE.md の Detector notifications and tables)
+ *       # (webview/BRIDGE.md の Detector notifications and tables)。オンにする前の設定を控えておき、終わったら(失敗しても)戻して
+ *       # 読み込み直す。戻ったかを settingsRestored に書く(戻らなければ ok にしない)
  *   adb shell am start -n <パッケージ>/.MainActivity --ez autotest_reconnect true --ei autotest_seconds 15 [--es autotest_device 6E:AD]
  *       # **実機を使う**: 計測を始めて autotest_seconds 秒後にアプリから接続を切り(予期しない切断として扱われる)、自動再接続で
  *       # 計測が始まり直して行が増えるかを autotest/reconnect.json に書く(設定の自動再接続はテストの間だけオンにする)。
@@ -118,7 +120,10 @@ object DebugAutoTest {
                 // 設定「計測完了時に共有を開く」が ON でも、テストの間は共有シートを出さない（設定値は変えない）
                 session.suppressShareForAutotest = true
                 val r = try {
-                    runCatching { live(context, session, mode, seconds, device, bg, outs) }
+                    runCatching {
+                        if (outs) keepingOutputs(session) { live(context, session, mode, seconds, device, bg, true) }
+                        else live(context, session, mode, seconds, device, bg, false)
+                    }
                 } finally {
                     session.suppressShareForAutotest = false
                 }
@@ -404,6 +409,40 @@ object DebugAutoTest {
     private const val OUTPUTS_ON = "(['advanced', 'advanced2'].forEach(p => { localStorage.setItem(p + '.notify', JSON.stringify(['posture']));" +
         " localStorage.setItem(p + '.csv', JSON.stringify(['hve'])); }), 1)"
 
+    /** OUTPUTS_ON が書き換えるキーの今の値(無いキーは null)。page() を通すと JSON の文字列になる */
+    private const val OUTPUTS_KEPT =
+        "Object.fromEntries(['advanced', 'advanced2'].flatMap(p => [p + '.notify', p + '.csv']).map(k => [k, localStorage.getItem(k)]))"
+
+    /**
+     * 高機能版の設定の Notify・CSV をオンにして(OUTPUTS_ON)読み込み直してから block を回す。前の値を控えておき、終わったら(失敗しても)
+     * 戻して(無かったキーは消して)読み込み直す。テストで入れた設定を、利用者が使うページに残さないため。
+     * 戻ったかを settingsRestored に書き、戻らなければ ok にしない
+     */
+    private suspend fun keepingOutputs(session: MeasurementSession, block: suspend () -> JSONObject): JSONObject {
+        val kept = page(session, OUTPUTS_KEPT)
+        check(kept.startsWith("{")) { "could not read the page settings: $kept" }
+        page(session, OUTPUTS_ON)
+        reloadPage(session)
+        val res = try {
+            block()
+        } finally {
+            withContext(NonCancellable) {
+                runCatching {
+                    page(session, "(Object.entries($kept).forEach(([k, v]) => v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)), 1)")
+                    reloadPage(session)
+                }
+            }
+        }
+        val restored = runCatching { page(session, OUTPUTS_KEPT) == kept }.getOrDefault(false)
+        return res.put("settingsRestored", restored).apply { if (!restored) put("ok", false) }
+    }
+
+    private suspend fun reloadPage(session: MeasurementSession) {
+        session.web.load()
+        delay(500)
+        waitFor("page reloaded", 30_000) { session.web.isReady }
+    }
+
     /** 画面と画面ロックの状態(裏から呼ばれたかを結果に残す) */
     private fun screen(context: Context): JSONObject = JSONObject()
         .put("interactive", context.getSystemService(PowerManager::class.java).isInteractive)
@@ -483,13 +522,8 @@ object DebugAutoTest {
         }
     }
 
+    /** 繋いで計測し、保存した CSV を確かめる。outs なら判定器の表と通知も(設定をオンにして戻すのは呼ぶ側の keepingOutputs) */
     private suspend fun live(context: Context, session: MeasurementSession, mode: String, seconds: Int, device: String?, bg: Boolean, outs: Boolean): JSONObject {
-        if (outs) {
-            page(session, OUTPUTS_ON)
-            session.web.load()
-            delay(500)
-            waitFor("page reloaded", 30_000) { session.web.isReady }
-        }
         val res = JSONObject().put("mode", mode).put("page", session.web.pageName)
         session.updateSettings {
             it.copy(mode = if (mode == "standard") MemeMode.Standard else MemeMode.Full,
