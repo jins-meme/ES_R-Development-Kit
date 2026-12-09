@@ -51,6 +51,7 @@ namespace MEME_Academic_Sample;
 /// 読み込み直し、判定器の表の CSV(データ CSV と同じベース名 + _hve・同じ圧縮)ができたこと・ページが送った行と通知の数をアプリが受けたこと・
 /// NUM がデータ CSV の行と DATE ごと一致すること・受け口の検査規則(数式風・カンマ・真偽値・列数・名前)・保存ダイアログで移したときに表も移ること、
 /// 通知が使えたか(Windows App Runtime が無ければ、案内のダイアログを出そうとしたこと)を outputs に書く(Android の autotest_outputs と同じ)。
+/// オンにする前の設定を控えておき、終わったら(失敗しても)戻す。戻ったかを settingsRestored に書く(戻らなければ ok にしない)。
 /// --socket はテストの間だけ TCP 出力をそのポートで有効にし、live の間テスト自身が受け取って、届いたヘッダと行が保存した CSV と
 /// 同じかを見る。--socket-stall を足すと受け取る側が読まないままにし、送信が詰まっても受信(計測)が止まらないことを見る。
 /// 日別キャッシュ(advanced2。webview/BRIDGE.md の Cache files)はテストの間 --autotest のフォルダの csv\logic4-cache に置く
@@ -69,6 +70,12 @@ public partial class MainForm
 
     /// <summary>自己テストの間だけ、書き戻しの失敗などをダイアログでなくここへ集める(null なら通常どおりダイアログ)</summary>
     private List<string>? autoTestErrors;
+
+    /// <summary>--outputs で書き換える前のページの設定(localStorage のキー → 値の JSON。無かったキーは null)。終わったら RunAutoTest が戻す</summary>
+    private string? outputsKept;
+
+    private const string OutputsKeptJs =
+        "Object.fromEntries(['advanced', 'advanced2'].flatMap(p => [p + '.notify', p + '.csv']).map(k => [k, localStorage.getItem(k)]))";
 
     internal static void StartAutoTestIfRequested(MainForm form, string[] args)
     {
@@ -224,6 +231,32 @@ public partial class MainForm
         {
             result["ok"] = false;
             result["error"] = e.ToString();
+        }
+
+        if (outputsKept is { } before)
+        {
+            // --outputs でオンにしたページの設定を、控えておいた値に戻す(無かったキーは消す)。
+            // localStorage はディスクへ遅れて書かれるので、閉じる前に少し待つ
+            outputsKept = null;
+            bool restored;
+            try
+            {
+                restored = await Eval("(() => { const kept = " + before + "; for (const [k, v] of Object.entries(kept)) {" +
+                                      " if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }" +
+                                      " return Object.keys(kept).every(k => localStorage.getItem(k) === kept[k]); })()") == "true";
+            }
+            catch (Exception)
+            {
+                restored = false;
+            }
+
+            await Sleep(1);
+            result["settingsRestored"] = restored;
+            if (!restored)
+            {
+                result["ok"] = false;
+                result["error"] = (result["error"]?.GetValue<string>() is { } earlier ? earlier + "; " : "") + "page settings (notify / csv) not restored";
+            }
         }
 
         autoTestErrors = null;
@@ -437,7 +470,15 @@ public partial class MainForm
         if (outputsTest)
         {
             // 高機能版の設定の Notify(立ち座り)・CSV(高さ・速度)をオンにして読み込み直す(設定はページの localStorage)。
-            // キーは advanced が advanced.*、advanced2 が advanced2.* なので、どちらを読み込んでいても効くよう両方に入れる
+            // キーは advanced が advanced.*、advanced2 が advanced2.* なので、どちらを読み込んでいても効くよう両方に入れる。
+            // 前の値を控えておき、終わったら(失敗しても)RunAutoTest が戻す(テストで入れた設定を、利用者が使うページに残さない)
+            var before = await Eval(OutputsKeptJs);
+            if (!before.StartsWith('{'))
+            {
+                throw new CheckFailed([$"could not read the page settings (notify / csv): {before}"]);
+            }
+
+            outputsKept = before;
             await Eval("for (const p of ['advanced', 'advanced2']) { localStorage.setItem(p + '.notify', JSON.stringify(['posture'])); localStorage.setItem(p + '.csv', JSON.stringify(['hve'])); } 0");
             var readyBefore = web.ReadyCount;
             web.Load();
