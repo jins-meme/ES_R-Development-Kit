@@ -28,7 +28,8 @@
 //  CSV(高さ・速度)をオンにして読み込み直し、判定器の表の CSV(データ CSV と同じベース名 + _hve・同じ圧縮)ができたこと・行数が 0 でないこと・
 //  ページが送った行の数とアプリが受けた数が同じこと・NUM がデータ CSV の範囲に入ること・DATE が入っていること・規則に合わず捨てたものが無いこと、
 //  保存ダイアログで移したときに表も同じフォルダ・同じベース名へ移ることを outputs に書く(Android の autotest_outputs と同じ。
-//  webview/BRIDGE.md の Detector notifications and tables)。
+//  webview/BRIDGE.md の Detector notifications and tables)。オンにする前の設定を控えておき、終わったら(失敗しても)戻す。
+//  戻ったかを settingsRestored に書く(戻らなければ ok にしない)。
 //
 //  MEME_AUTOTEST_REPLAY=<CSV> を足すと(MEME 不要。-mock も要らない)、計測はせず、その CSV を再生して解析し終わるまで待ち
 //  (advanced2 の再生のダイアログは MEME_AUTOTEST_REPLAY_MODE = update | temp | cache を選んで閉じる。省略時は既定のまま)、
@@ -137,6 +138,15 @@ enum DebugAutoTest {
                 result["ok"] = false
                 result["error"] = String(describing: error)
             }
+            if let kept = outputsKept {               // MEME_AUTOTEST_OUTPUTS でオンにしたページの設定を、控えておいた値に戻す
+                outputsKept = nil
+                let restored = await restoreOutputs(vm, kept)
+                result["settingsRestored"] = restored
+                if !restored {
+                    result["ok"] = false
+                    result["error"] = ((result["error"] as? String).map { $0 + "; " } ?? "") + "page settings (notify / csv) not restored"
+                }
+            }
             if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: out.appendingPathComponent("result.json"))
             }
@@ -163,6 +173,20 @@ enum DebugAutoTest {
     }
 
     private struct Timeout: Error, CustomStringConvertible { let what: String; var description: String { "timeout: \(what)" } }
+
+    /// MEME_AUTOTEST_OUTPUTS で書き換える前のページの設定(localStorage のキー → 値の JSON。無かったキーは null)。終わったら戻す
+    private static var outputsKept: String?
+    private static let outputsKeptJs =
+        "JSON.stringify(Object.fromEntries(['advanced', 'advanced2'].flatMap(p => [p + '.notify', p + '.csv']).map(k => [k, localStorage.getItem(k)])))"
+
+    /// 控えておいた値に戻し(無かったキーは消す)、戻ったかを返す。localStorage はディスクへ遅れて書かれるので、アプリを閉じる前に少し待つ
+    private static func restoreOutputs(_ vm: MEMEViewModel, _ kept: String) async -> Bool {
+        let js = "(() => { const kept = \(kept); for (const [k, v] of Object.entries(kept)) { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }"
+            + " return Object.keys(kept).every(k => localStorage.getItem(k) === kept[k]); })()"
+        let ok = (try? await vm.web.webView.evaluateJavaScript(js) as? Bool) ?? false
+        await sleep(1)
+        return ok
+    }
 
     private static func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
 
@@ -215,7 +239,12 @@ enum DebugAutoTest {
         let outputsTest = ProcessInfo.processInfo.environment["MEME_AUTOTEST_OUTPUTS"] == "1"
         if outputsTest {
             // 高機能版の設定の Notify(立ち座り)・CSV(高さ・速度)をオンにして読み込み直す(設定はページの localStorage)。
-            // キーは advanced が advanced.*、advanced2 が advanced2.* なので、どちらを読み込んでいても効くよう両方に入れる
+            // キーは advanced が advanced.*、advanced2 が advanced2.* なので、どちらを読み込んでいても効くよう両方に入れる。
+            // 前の値を控えておき、終わったら(失敗しても)startIfRequested が戻す(テストで入れた設定を、利用者が使うページに残さない)
+            guard let kept = try? await vm.web.webView.evaluateJavaScript(outputsKeptJs) as? String else {
+                throw CheckFailed(problems: ["could not read the page settings (notify / csv)"])
+            }
+            outputsKept = kept
             _ = try? await vm.web.webView.evaluateJavaScript(
                 "for (const p of ['advanced', 'advanced2']) { localStorage.setItem(p + '.notify', JSON.stringify(['posture'])); localStorage.setItem(p + '.csv', JSON.stringify(['hve'])); } 0")
             vm.reloadGraph()
